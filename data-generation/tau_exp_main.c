@@ -1,0 +1,131 @@
+// tau_exp_main.c
+// Studio del tempo di autocorrelazione esponenziale al variare di L, alla temperatura critica
+// Sweep deterministico del reticolo; aggiornamento incrementale di magnetizzazione ed energia
+
+/* rende disponibili le funzionalità POSIX utilizzate dal programma */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <inttypes.h>
+#include <errno.h>
+#include <math.h>
+#include <time.h>
+#include <sys/stat.h>
+#include "geometry.h"
+#include "ising.h"
+#include "random.h"
+
+/* beta critico del modello di Ising 2D; salvo una misura ogni 10 sweep completi */
+#define BETA_C 0.4406867935
+#define SAVE_EVERY 10
+
+/* crea la cartella se non esiste già; EEXIST indica che il nome esiste già */
+static void mkdir_ok(const char *path) {
+    if (mkdir(path, 0755) != 0 && errno != EEXIST) {
+        perror(path); exit(EXIT_FAILURE);
+    }
+}
+
+/* converte una stringa in un intero non negativo, controllando eventuali errori di conversione */
+static unsigned long long parse_uint(const char *s) {
+    char *end; errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno || *s == '-' || end == s || *end) {
+        fprintf(stderr, "Invalid integer: %s\n", s); exit(EXIT_FAILURE);
+    }
+    return v;
+}
+
+/* argc: numero di argomenti, incluso il nome del programma; argv contiene le stringhe:
+   argv[1] = L, argv[2] = epsilon, argv[3] = numero di sweep, argv[4] = seed */
+int main(int argc, char **argv) {
+    if (argc != 5) {
+        fprintf(stderr, "Usage: %s L epsilon N_sweep seed\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    /* lettura dei parametri da terminale e controllo della loro validità */
+    unsigned long long side = parse_uint(argv[1]);
+    char *end;
+    double epsilon = strtod(argv[2], &end);
+    unsigned long long T = parse_uint(argv[3]), seed = parse_uint(argv[4]);
+    if (side < 2 || side > 10000 || end == argv[2] || *end ||
+        !(epsilon > 0 && epsilon < 1) || T < SAVE_EVERY || T == UINT64_MAX ||
+        seed > UINT64_MAX/2) {
+        fprintf(stderr, "Invalid parameters\n"); return EXIT_FAILURE;
+    }
+    /* N = numero totale di spin; uso il seed anche per identificare lo stream PCG32,
+       così ogni simulazione ha una sequenza riproducibile e uno stream distinto */
+    int L = (int)side, N = L*L;
+    random_generator_init((unsigned long)seed, (unsigned long)seed);
+    /* alloco il reticolo e inizializzo gli spin randomicamente a +1 o -1 */
+    int *s = create_lattice(L);
+    initialize_lattice(L, s);
+    /* Inizializzo le osservabili e i vicini tramite il modulo ising. */
+    IsingState state;
+    if (!ising_state_init(&state,s,L,BETA_C)) {
+        fprintf(stderr,"Allocation failed\n"); free_lattice(&s); return EXIT_FAILURE;
+    }
+    /* creo le cartelle dei risultati, una per ciascuna coppia L, epsilon;
+       il seed nel nome del file distingue le diverse realizzazioni */
+    char dir[256], path[512];
+    mkdir_ok("../results"); mkdir_ok("../results/results-tau-exp-sweeps");
+    snprintf(dir,sizeof dir,"../results/results-tau-exp-sweeps/L%d_epsilon%.8g",L,epsilon);
+    mkdir_ok(dir);
+    snprintf(path,sizeof path,"%s/L%d_epsilon%.8g_seed%llu.txt",dir,L,epsilon,seed);
+    /* wx: apre il file in scrittura soltanto se non esiste già, evitando sovrascritture */
+    FILE *fp=fopen(path,"wx");
+    if (!fp) { perror(path); return EXIT_FAILURE; }
+    /* buffer di 1 MiB per ridurre le operazioni di scrittura su disco */
+    setvbuf(fp,NULL,_IOFBF,1<<20);
+    /* scrivo i parametri della simulazione e le intestazioni delle colonne */
+    fprintf(fp,"# L=%d beta=%.10f epsilon=%.17g seed=%llu sweeps=%llu save_every=%d\n",L,BETA_C,epsilon,seed,T,SAVE_EVERY);
+    fprintf(fp,"# step\tm\tenergy\n");
+    /* misuro il tempo CPU del ciclo di simulazione, compreso il salvataggio dei dati */
+    clock_t start=clock();
+    struct timespec wall_start, wall_end;
+    clock_gettime(CLOCK_MONOTONIC,&wall_start);
+    unsigned long long progress_every=T/100+(T%100!=0);
+    fprintf(stderr,"[START] L=%d epsilon=%.3g seed=%llu sweeps=%llu\n",L,epsilon,seed,T);
+    fflush(stderr);
+    /* uno step corrisponde a uno sweep completo, non a un singolo aggiornamento locale;
+       scorro il reticolo in modo deterministico, riga per riga */
+    for (unsigned long long step=1; step<=T; ++step) {
+        ising_sweep(s,&state,epsilon);
+        /* Avanzamento nel log, al massimo circa 100 messaggi. */
+        if (step % progress_every == 0 || step == T) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC,&now);
+            double elapsed=(now.tv_sec-wall_start.tv_sec)+(now.tv_nsec-wall_start.tv_nsec)*1e-9;
+            fprintf(stderr,"[PROGRESS] L=%d epsilon=%.3g seed=%llu %.2f%% (%llu/%llu) wall=%.1f s\n",
+                    L,epsilon,seed,100.0*step/T,step,T,elapsed);
+            fflush(stderr);
+        }
+        /* salvo m = M/N ed e = E/N ogni 10 sweep, senza scartare la termalizzazione */
+        if (step % SAVE_EVERY == 0) {
+/* controllo opzionale (compilare con -DCHECK_OBSERVABLES): ricalcolo M ed E
+   dal reticolo per verificare che coincidano con gli aggiornamenti incrementali */
+#ifdef CHECK_OBSERVABLES
+            int64_t mcheck=0,echeck=0;
+            for(int i=0;i<L;++i) for(int j=0;j<L;++j) {
+                int a=s[i*L+j]; mcheck+=a; echeck-=a*(s[i*L+state.next[j]]+s[state.next[i]*L+j]);
+            }
+            if(mcheck!=state.M || echeck!=state.E) { fprintf(stderr,"Observable mismatch\n"); return EXIT_FAILURE; }
+#endif
+            if (fprintf(fp,"%llu\t%.6f\t%.6f\n",step,(double)state.M/N,(double)state.E/N)<0) { perror("write"); return EXIT_FAILURE; }
+        }
+    }
+    /* svuoto il buffer, calcolo il tempo CPU totale e quello medio per sweep;
+       completed=1 indica che il ciclo di simulazione è terminato */
+    if (fflush(fp)!=0) { perror("flush"); return EXIT_FAILURE; }
+    double cpu=(double)(clock()-start)/CLOCKS_PER_SEC;
+    fprintf(fp,"# cpu_seconds=%.9f cpu_seconds_per_sweep=%.12g completed=1\n",cpu,cpu/T);
+    if (fclose(fp)!=0) { perror("close"); return EXIT_FAILURE; }
+    /* chiudo il file, libero la memoria allocata e stampo un riepilogo nel terminale */
+    ising_state_free(&state); free_lattice(&s);
+    clock_gettime(CLOCK_MONOTONIC,&wall_end);
+    double wall=(wall_end.tv_sec-wall_start.tv_sec)+(wall_end.tv_nsec-wall_start.tv_nsec)*1e-9;
+    fprintf(stderr,"[COMPLETED] wall=%.3f s\n",wall);
+    printf("L=%d epsilon=%.3f seed=%llu CPU=%.3f s -> %s\n",L,epsilon,seed,cpu,path);
+    return EXIT_SUCCESS;
+}
