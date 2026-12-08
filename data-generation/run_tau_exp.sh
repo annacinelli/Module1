@@ -14,12 +14,12 @@ L_values=(100 80 60 50 45 40 35 30 25 20 15 10)
 
 # Argomenti opzionali: processi contemporanei, sweep, seed iniziale.
 if (( $# > 3 )); then
-    echo "Uso: bash run_tau_exp.sh [workers=4] [sweeps=50000000] [seed_base=100000]" >&2
+    echo "Uso: bash run_tau_exp.sh [workers=4] [sweeps=10000000] [seed_base=100000]" >&2
     exit 1
 fi
 
 workers=${1:-4}
-sweeps=${2:-50000000}
+sweeps=${2:-10000000}
 seed=${3:-100000}
 
 # ============================================================
