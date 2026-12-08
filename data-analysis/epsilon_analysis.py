@@ -36,6 +36,9 @@ from scipy.fft import rfft, irfft, next_fast_len
 # Dimensioni del reticolo.
 LS = (60, 80)
 
+# Lag massimo per ciascuna dimensione, in unità di misure salvate.
+MAX_LAG = {60: 150, 80: 200}
+
 # Valori di epsilon da analizzare.
 EPS = (0.5, 0.1, 0.01, 0.001)
 
@@ -401,7 +404,20 @@ def main():
     parser.add_argument(
         '--max-lag',
         type=int,
-        default=100
+        default=None,
+        help='Lag massimo comune a tutte le dimensioni (opzionale)'
+    )
+
+    parser.add_argument(
+        '--max-lag-60',
+        type=int,
+        default=MAX_LAG[60]
+    )
+
+    parser.add_argument(
+        '--max-lag-80',
+        type=int,
+        default=MAX_LAG[80]
     )
 
     parser.add_argument(
@@ -416,9 +432,14 @@ def main():
 
     args = parser.parse_args()
 
+    # Imposto il lag massimo per ciascuna dimensione.
+    max_lags = {60: args.max_lag_60, 80: args.max_lag_80}
+    if args.max_lag is not None:
+        max_lags = {L: args.max_lag for L in LS}
+
     # Verifico la validità dei parametri.
     if (
-        min(args.sweeps, args.replicas, args.max_lag) < 1
+        min(args.sweeps, args.replicas, *max_lags.values()) < 1
         or args.discard < 0
         or args.seed_base < 0
         or args.sweeps % SAVE_EVERY != 0
@@ -438,16 +459,13 @@ def main():
         f'_seed{args.seed_base}'
         f'_R{args.replicas}'
         f'_discard{args.discard}'
-        f'_lag{args.max_lag}'
+        f'_lag60_{max_lags[60]}_lag80_{max_lags[80]}'
     )
 
     out.mkdir(
         parents=True,
         exist_ok=True
     )
-
-    # Lag in unità di misure salvate.
-    lag = np.arange(args.max_lag + 1)
 
     configure_plots()
 
@@ -462,6 +480,10 @@ def main():
     # --------------------------------------------------------
 
     for i, L in enumerate(LS):
+
+        # Stesso lag per tutte le osservabili e tutti gli epsilon a L fissato.
+        max_lag = max_lags[L]
+        lag = np.arange(max_lag + 1)
 
         # Risultati relativi alla dimensione L corrente.
         results = {}
@@ -501,7 +523,7 @@ def main():
                     actual, cpu, acf = read_run(
                         path,
                         args.discard,
-                        args.max_lag,
+                        max_lag,
                         args.sweeps
                     )
 
@@ -690,7 +712,7 @@ def main():
             ax.set(
                 xlabel=r'Lag $t$ (in saved measurements)',
                 ylabel=label,
-                xlim=(0, args.max_lag)
+                xlim=(0, max_lag)
             )
 
             ax.legend(frameon=False)
