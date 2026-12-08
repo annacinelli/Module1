@@ -16,9 +16,11 @@
 #include "ising.h"
 #include "random.h"
 
-/* beta critico del modello di Ising 2D; salvo una misura ogni 10 sweep completi */
+/* beta critico del modello di Ising 2D; intervallo di salvataggio predefinito */
 #define BETA_C 0.4406867935
+#ifndef SAVE_EVERY
 #define SAVE_EVERY 10
+#endif
 
 /* crea la cartella se non esiste già; EEXIST indica che il nome esiste già */
 static void mkdir_ok(const char *path) {
@@ -101,7 +103,7 @@ int main(int argc, char **argv) {
                     L,epsilon,seed,100.0*step/T,step,T,elapsed);
             fflush(stderr);
         }
-        /* salvo m = M/N ed e = E/N ogni 10 sweep, senza scartare la termalizzazione */
+        /* salvo m = M/N ed e = E/N ogni SAVE_EVERY sweep, senza scartare la termalizzazione */
         if (step % SAVE_EVERY == 0) {
 /* controllo opzionale (compilare con -DCHECK_OBSERVABLES): ricalcolo M ed E
    dal reticolo per verificare che coincidano con gli aggiornamenti incrementali */
