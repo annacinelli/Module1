@@ -423,7 +423,7 @@ def main():
     parser.add_argument(
         '--discard',
         type=int,
-        default=1000,
+        default=0,
         help=(
             'Misure iniziali da scartare '
             '(1 misura = 10 sweep)'
