@@ -1,0 +1,10 @@
+# L k_abs_m k_e k_chi k_chi_prime k_C k_U
+# Sostituire gli zeri con i valori ricavati dai plateau.
+20 0 0 0 0 0 0
+40 0 0 0 0 0 0
+50 0 0 0 0 0 0
+60 0 0 0 0 0 0
+70 0 0 0 0 0 0
+80 0 0 0 0 0 0
+90 0 0 0 0 0 0
+100 0 0 0 0 0 0
